@@ -1,76 +1,90 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  Search, 
-  Calendar, 
-  Tag, 
-  MessageSquare, 
-  FileText, 
-  Brain, 
+import {
+  Calendar,
+  Tag,
+  MessageSquare,
+  FileText,
+  Brain,
   Sparkles,
   Zap,
   Plus,
-  Command
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { zhCN } from 'date-fns/locale';
-import Fuse from 'fuse.js';
-
-interface Memory {
-  id: string;
-  content: string;
-  type: 'memory' | 'conversation' | 'note';
-  timestamp: string;
-  source: string;
-}
-
-// 当前为空，等待从 OpenClaw Memory API 获取真实数据
-const sampleMemories: Memory[] = [];
+import { SearchBar } from '@/components/SearchBar';
+import { TypeFilterTabs } from '@/components/TypeFilterTabs';
+import { useSearchFocus } from '@/hooks/useSearchFocus';
+import type { Memory } from '@/lib/memory';
+import { fetchMemories } from '@/lib/api';
 
 export default function SecondBrainDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<string>('all');
-  const [memories, setMemories] = useState<Memory[]>(sampleMemories);
-  const [isCmdKOpen, setIsCmdKOpen] = useState(false);
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
+  const { focusSearch } = useSearchFocus();
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  // Fuse.js 模糊搜索配置
-  const fuse = useMemo(() => {
-    return new Fuse(memories, {
-      keys: ['content', 'source'],
-      threshold: 0.3,
-    });
-  }, [memories]);
-
   // 搜索过滤
   const filteredMemories = useMemo(() => {
     let result = memories;
-    
-    if (searchQuery) {
-      result = fuse.search(searchQuery).map(r => r.item);
-    }
-    
-    if (selectedType !== 'all') {
-      result = result.filter(m => m.type === selectedType);
-    }
-    
-    return result.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-  }, [searchQuery, selectedType, memories, fuse]);
 
-  // Cmd+K 快捷键
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase();
+      result = result.filter(
+        (m) =>
+          m.content.toLowerCase().includes(query) ||
+          m.source.toLowerCase().includes(query),
+      );
+    }
+
+    if (selectedType !== 'all') {
+      result = result.filter((m) => m.type === selectedType);
+    }
+
+    return result.sort(
+      (a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+    );
+  }, [searchQuery, selectedType, memories]);
+
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        document.getElementById('search-input')?.focus();
+    if (!mounted) return;
+
+    let cancelled = false;
+
+    const loadMemories = async () => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const data = await fetchMemories();
+        if (!cancelled) {
+          setMemories(data);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setError(
+            e instanceof Error ? e.message : '获取记忆失败，请稍后重试',
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+
+    loadMemories();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mounted]);
 
   const getTypeIcon = (type: string) => {
     switch (type) {
@@ -142,94 +156,20 @@ export default function SecondBrainDashboard() {
             </div>
 
             {/* Search Bar */}
-            <div className="relative max-w-2xl mx-auto">
-              <div className="absolute inset-0 bg-gradient-to-r from-violet-500 to-purple-600 rounded-2xl blur-lg opacity-20"></div>
-              <div className="relative glass rounded-2xl shadow-2xl">
-                <div className="flex items-center px-6 py-4">
-                  <Search className="w-6 h-6 text-gray-400 mr-4" />
-                  <input
-                    id="search-input"
-                    type="text"
-                    placeholder="搜索你的记忆..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="flex-1 bg-transparent text-lg outline-none text-gray-700 placeholder-gray-400"
-                  />
-                  <div className="flex items-center gap-2 ml-4 px-3 py-1.5 bg-gray-100 rounded-lg text-sm text-gray-500">
-                    <Command className="w-4 h-4" />
-                    <span>K</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <SearchBar value={searchQuery} onChange={setSearchQuery} />
 
             {/* Filter Tabs */}
-            <div className="flex justify-center gap-3 mt-8">
-              {[
-                { id: 'all', label: '全部', icon: Sparkles },
-                { id: 'memory', label: '记忆', icon: Brain },
-                { id: 'conversation', label: '对话', icon: MessageSquare },
-                { id: 'note', label: '笔记', icon: FileText }
-              ].map((type) => {
-                const Icon = type.icon;
-                return (
-                  <button
-                    key={type.id}
-                    onClick={() => setSelectedType(type.id)}
-                    className={`flex items-center gap-2 px-5 py-2.5 rounded-full font-medium transition-all duration-300 ${
-                      selectedType === type.id
-                        ? 'bg-gradient-to-r from-violet-500 to-purple-600 text-white shadow-lg shadow-violet-500/30 scale-105'
-                        : 'glass text-gray-600 hover:bg-white/80'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    {type.label}
-                  </button>
-                );
-              })}
-            </div>
+            <TypeFilterTabs
+              activeType={selectedType}
+              onTypeChange={setSelectedType}
+            />
           </div>
         </header>
       </div>
 
       {/* Main Content */}
       <main className="max-w-4xl mx-auto px-6 py-8">
-        {filteredMemories.length > 0 ? (
-          <div className="space-y-4">
-            {filteredMemories.map((memory, index) => (
-              <div
-                key={memory.id}
-                className="memory-card glass rounded-2xl p-6 animate-fadeIn"
-                style={{ animationDelay: `${index * 0.1}s` }}
-              >
-                <div className="flex items-start gap-4">
-                  <div className={`p-3 rounded-xl bg-gradient-to-r ${getTypeGradient(memory.type)} text-white shadow-lg`}>
-                    {getTypeIcon(memory.type)}
-                  </div>
-                  
-                  <div className="flex-1 min-w-0">
-                    <p className="text-gray-800 text-lg leading-relaxed mb-3">{memory.content}</p>
-                    
-                    <div className="flex flex-wrap items-center gap-3 text-sm">
-                      <span className="flex items-center gap-1.5 text-gray-500">
-                        <Calendar className="w-4 h-4" />
-                        {format(new Date(memory.timestamp), 'yyyy年MM月dd日 HH:mm', { locale: zhCN })}
-                      </span>
-                      
-                      <span className="px-3 py-1 rounded-full bg-gray-100 text-gray-600 font-medium">
-                        {memory.source}
-                      </span>
-                      
-                      <span className={`px-3 py-1 rounded-full text-white font-medium bg-gradient-to-r ${getTypeGradient(memory.type)}`}>
-                        {getTypeLabel(memory.type)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
+        {memories.length === 0 ? (
           <div className="text-center py-20 animate-fadeIn">
             <div className="relative inline-block mb-8">
               <div className="absolute inset-0 bg-gradient-to-r from-violet-400 to-purple-400 rounded-full blur-2xl opacity-30 animate-pulse-slow"></div>
@@ -240,28 +180,97 @@ export default function SecondBrainDashboard() {
                 </div>
               </div>
             </div>
-            
-            <h3 className="text-2xl font-semibold text-gray-700 mb-3">你的大脑还是空的</h3>
+
+            <h3 className="text-2xl font-semibold text-gray-700 mb-3">
+              你的大脑还是空的
+            </h3>
             <p className="text-gray-500 max-w-md mx-auto mb-8 leading-relaxed">
-              通过 Telegram、iMessage 或 Discord 发送消息给我，<br />
+              通过 Telegram、iMessage 或 Discord 发送消息给我，
+              <br />
               我会帮你记住一切重要的事。
             </p>
-            
+
             <div className="flex justify-center gap-4">
               <div className="glass rounded-xl px-4 py-3 text-sm text-gray-600">
-                💡 "提醒我读一本书"
+                💡 &quot;提醒我读一本书&quot;
               </div>
               <div className="glass rounded-xl px-4 py-3 text-sm text-gray-600">
-                🔗 "保存这个链接..."
+                🔗 &quot;保存这个链接...&quot;
               </div>
             </div>
+          </div>
+        ) : filteredMemories.length > 0 ? (
+          <div className="space-y-4">
+            {filteredMemories.map((memory, index) => (
+              <div
+                key={memory.id}
+                className="memory-card glass rounded-2xl p-6 animate-fadeIn"
+                style={{ animationDelay: `${index * 0.1}s` }}
+              >
+                <div className="flex items-start gap-4">
+                  <div
+                    className={`p-3 rounded-xl bg-gradient-to-r ${getTypeGradient(
+                      memory.type,
+                    )} text-white shadow-lg`}
+                  >
+                    {getTypeIcon(memory.type)}
+                  </div>
+
+                    <div className="flex-1 min-w-0">
+                    <p className="text-gray-800 text-lg leading-relaxed mb-3">
+                      {memory.content}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-3 text-sm">
+                      <span className="flex items-center gap-1.5 text-gray-500">
+                        <Calendar className="w-4 h-4" />
+                        {format(new Date(memory.timestamp), 'yyyy年MM月dd日 HH:mm', {
+                          locale: zhCN,
+                        })}
+                      </span>
+
+                      <span className="px-3 py-1 rounded-full bg-gray-100 text-gray-600 font-medium">
+                        {memory.source}
+                      </span>
+
+                      <span
+                        className={`px-3 py-1 rounded-full text-white font-medium bg-gradient-to-r ${getTypeGradient(
+                          memory.type,
+                        )}`}
+                      >
+                        {getTypeLabel(memory.type)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-20 animate-fadeIn">
+            <h3 className="text-2xl font-semibold text-gray-700 mb-3">
+              没有找到相关记忆
+            </h3>
+            <p className="text-gray-500 max-w-md mx-auto leading-relaxed">
+              试试缩短关键词、换个描述，或者调整上方的筛选类型。
+            </p>
           </div>
         )}
       </main>
 
       {/* Floating Action Button */}
       <div className="fixed bottom-8 right-8">
-        <button className="group relative">
+        <button
+          type="button"
+          aria-label="回到顶部并聚焦搜索"
+          className="group relative"
+          onClick={() => {
+            if (typeof window !== 'undefined') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+            focusSearch();
+          }}
+        >
           <div className="absolute inset-0 bg-gradient-to-r from-violet-500 to-purple-600 rounded-full blur-lg opacity-50 group-hover:opacity-80 transition-opacity"></div>
           <div className="relative bg-gradient-to-r from-violet-500 to-purple-600 text-white p-4 rounded-full shadow-2xl hover:scale-110 transition-transform">
             <Plus className="w-6 h-6" />
